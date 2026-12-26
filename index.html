@@ -349,7 +349,7 @@ if (!window.SENT_DATA) { window.SENT_DATA = null; }
     var x = D.dates || [];
     $('asof-date').textContent = D.updated_date || (x.length ? x[x.length - 1] : '--');
     $('asof-range').textContent = x.length ? (x[0] + ' ~ ' + x[x.length - 1] + '（' + x.length + ' 个交易日）') : '--';
-    $('asof-updated').textContent = D.generated_at || '--';
+    $('asof-updated').textContent = D.generated_at ? (D.generated_at + '（北京时间）') : '--';
 
     // 1) 全市场站上20日均线
     (function () {

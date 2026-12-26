@@ -26,7 +26,7 @@ import sqlite3
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(ROOT, "data")
@@ -41,9 +41,20 @@ WIN_MC = 1000        # 微盘温度计
 KEEP_TRADING_DAYS = 1100  # 历史库滚动保留的交易日数（> WIN_MC + 20 日预热余量）
 BACKFILL_START = "2022-06-01"
 
+# 统一使用北京时间（GitHub Actions 运行环境为 UTC，避免页面/日志时间差 8 小时）
+BJ_TZ = timezone(timedelta(hours=8))
+
+
+def now_bj():
+    return datetime.now(BJ_TZ)
+
+
+def fmt_bj(dt=None):
+    return (dt or now_bj()).strftime("%Y-%m-%d %H:%M:%S")
+
 
 def log(msg):
-    line = "[%s] %s" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg)
+    line = "[%s] %s" % (fmt_bj(), msg)
     print(line, flush=True)
     try:
         os.makedirs(DATA_DIR, exist_ok=True)
@@ -166,7 +177,7 @@ def update_stocks_and_today(con, snap, trade_date):
 
     仅保留沪深 A 股（sh/sz），剔除北交所与无效标的，保证全市场口径的口径一致。
     """
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now = fmt_bj()
     stock_rows, bar_rows, dropped = [], [], []
     for x in snap:
         sym = x["symbol"]
@@ -215,7 +226,7 @@ def fetch_kline_page(sym, end_date, start=BACKFILL_START):
 
 def fetch_stock_history(sym):
     """抓取单只股票 [BACKFILL_START, 最新] 的全部日K，自动翻页。"""
-    end = datetime.now().strftime("%Y-%m-%d")
+    end = now_bj().strftime("%Y-%m-%d")
     res = []
     for _ in range(4):
         try:
@@ -284,7 +295,7 @@ def cmd_backfill(con, limit=None, workers=12):
         if buf:
             with con:
                 con.executemany("INSERT OR REPLACE INTO bars(code,date,close,amount) VALUES(?,?,?,?)", buf)
-    meta_set(con, "backfilled_at", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    meta_set(con, "backfilled_at", fmt_bj())
     con.commit()
     log("历史回补完成：K线 %d 根，失败 %d 只 %s" % (bars_total, len(failed), failed[:5]))
 
@@ -292,7 +303,7 @@ def cmd_backfill(con, limit=None, workers=12):
 def latest_trade_date():
     """用上证指数最新日K确定最新交易日。"""
     try:
-        txt = http_get(TX_KLINE.format(sym="sh000001", start="2026-01-01", end=datetime.now().strftime("%Y-%m-%d")),
+        txt = http_get(TX_KLINE.format(sym="sh000001", start="2026-01-01", end=now_bj().strftime("%Y-%m-%d")),
                        timeout=15)
         d = json.loads(txt)
         node = d["data"]["sh000001"]
@@ -308,7 +319,7 @@ def latest_trade_date():
         ts = parts[30]  # yyyymmddHHMMSS
         return "%s-%s-%s" % (ts[:4], ts[4:6], ts[6:8])
     except Exception:
-        return datetime.now().strftime("%Y-%m-%d")
+        return now_bj().strftime("%Y-%m-%d")
 
 
 def prune_bars(con, keep=KEEP_TRADING_DAYS):
@@ -498,7 +509,7 @@ def compute(con):
     top5_valid = [v for v in top5_w if v is not None]
     mc_valid = [v for v in mc_w if v is not None]
     out = {
-        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "generated_at": fmt_bj(),
         "updated_date": dates[-1],
         "dates": d_mkt,
         "ma20": clean(ma20_w),
