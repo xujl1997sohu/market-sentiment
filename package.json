@@ -1,9 +1,0 @@
-{
-  "name": "market-sentiment",
-  "version": "1.0.0",
-  "private": true,
-  "description": "市场短期情绪指标静态站点（云端自动更新）",
-  "scripts": {
-    "build": "node scripts/build_site.js"
-  }
-}
