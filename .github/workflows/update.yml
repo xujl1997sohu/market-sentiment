@@ -1,0 +1,169 @@
+name: 更新市场情绪指标并部署
+
+on:
+  schedule:
+    # 每个交易日（周一至周五）北京时间 16:10 = UTC 08:10
+    - cron: '10 8 * * 1-5'
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: update-and-deploy
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    outputs:
+      updated_date: ${{ steps.status.outputs.updated_date }}
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 恢复云端历史库
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p data
+          if gh release download data-store -R "$GITHUB_REPOSITORY" -p "history.db.gz" -D data --clobber 2>/dev/null; then
+            gunzip -f data/history.db.gz
+            echo "RESTORED=1" >> "$GITHUB_ENV"
+          else
+            echo "RESTORED=0" >> "$GITHUB_ENV"
+          fi
+          ls -la data
+
+      - name: 更新数据（首次自动回补历史）
+        id: upd
+        run: |
+          set -o pipefail
+          python3 --version
+          if [ "$RESTORED" = "1" ]; then
+            echo "使用云端历史库增量更新"
+            python3 scripts/update_data.py --workers 16 2>&1 | tee data/last_run.log
+          else
+            echo "云端尚无历史库，执行首次全量回补（约 10~20 分钟）"
+            python3 scripts/update_data.py --backfill --workers 16 2>&1 | tee data/last_run.log
+          fi
+
+      - name: 写入运行状态
+        id: status
+        if: always()
+        env:
+          UPDATE_OUTCOME: ${{ steps.upd.outcome }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os
+          from pathlib import Path
+
+          log = Path('data/last_run.log')
+          tail = ''
+          if log.exists():
+              lines = log.read_text(encoding='utf-8', errors='ignore').splitlines()
+              tail = '\n'.join(lines[-30:])
+
+          sent = {}
+          p = Path('data/sentiment.json')
+          if p.exists():
+              try:
+                  sent = json.loads(p.read_text(encoding='utf-8'))
+              except Exception:
+                  sent = {}
+
+          bj = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=8)
+          status = {
+              "run_id": os.environ.get("GITHUB_RUN_ID"),
+              "event": os.environ.get("GITHUB_EVENT_NAME"),
+              "finished_at_bj": bj.strftime("%Y-%m-%d %H:%M:%S"),
+              "restored_db": os.environ.get("RESTORED", "0") == "1",
+              "update_outcome": os.environ.get("UPDATE_OUTCOME"),
+              "updated_date": sent.get("updated_date"),
+              "generated_at": sent.get("generated_at"),
+              "last_ma20": sent.get("last_ma20"),
+              "last_top5": sent.get("last_top5"),
+              "mc_last": sent.get("mc_last"),
+              "micro_last": sent.get("micro_last"),
+              "log_tail": tail,
+          }
+          Path('data/status.json').write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding='utf-8')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
+              f.write('updated_date=%s\n' % (sent.get('updated_date') or 'none'))
+          print(tail)
+          PY
+
+      - name: 提交更新后的数据
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/sentiment.js data/sentiment.json data/status.json
+          if git diff --cached --quiet; then
+            echo "数据无变化，无需提交"
+          else
+            git commit -m "chore(data): 更新情绪指标 $(date -u +%F)"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
+
+      - name: 保存云端历史库
+        if: steps.upd.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          con = sqlite3.connect('data/history.db')
+          print('wal_checkpoint', con.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone())
+          con.close()
+          PY
+          rm -f data/history.db-wal data/history.db-shm
+          gzip -1 -c data/history.db > data/history.db.gz
+          ls -la data/history.db data/history.db.gz
+          gh release view data-store -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create data-store -R "$GITHUB_REPOSITORY" --target main --latest=false \
+              --title "云端历史数据库 history.db" \
+              --notes "由 GitHub Actions 自动维护：data/history.db 的 gzip 压缩包，每个交易日覆盖更新，供下一次增量更新恢复使用。"
+          gh release upload data-store -R "$GITHUB_REPOSITORY" data/history.db.gz --clobber
+
+  deploy:
+    needs: update
+    if: needs.update.result == 'success' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 配置 GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: 组装静态站点
+        run: |
+          mkdir -p _site/data
+          cp index.html _site/
+          cp data/sentiment.js data/sentiment.json _site/data/
+
+      - name: 上传站点文件
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: 部署到 GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

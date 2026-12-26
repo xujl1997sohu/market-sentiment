@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>市场短期情绪指标 · 机构持仓微盘股分析</title>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<script>
+if (typeof Plotly === 'undefined') {
+  document.write('<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"><\/script>');
+}
+</script>
+<script>
+if (typeof Plotly === 'undefined') {
+  document.write('<script src="https://unpkg.com/plotly.js-dist-min@2.35.2/plotly.min.js"><\/script>');
+}
+</script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", Arial, sans-serif;
+    background: #f0f2f5;
+    color: #333;
+    padding: 20px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .container {
+    max-width: 1400px;
+    margin: 0 auto;
+    background: #fff;
+    padding: 30px;
+    border-radius: 10px;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+  }
+  h1 {
+    color: #2c3e50;
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: #2563eb;
+    background: #eff6ff;
+    border: 1px solid #dbeafe;
+    padding: 3px 10px;
+    border-radius: 999px;
+    margin-bottom: 10px;
+  }
+  .hero {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding-bottom: 18px;
+    border-bottom: 1px solid #e8edf3;
+    margin-bottom: 18px;
+  }
+  .subtitle {
+    color: #7f8c8d;
+    margin-top: 8px;
+    font-size: 13px;
+    line-height: 1.7;
+  }
+  .subtitle b { color: #475569; font-weight: 600; }
+  .asof {
+    text-align: right;
+    font-size: 12px;
+    color: #64748b;
+    line-height: 1.7;
+    white-space: nowrap;
+    padding-top: 6px;
+  }
+  .asof .dot {
+    display: inline-block;
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: #22c55e;
+    margin-right: 5px;
+    vertical-align: 1px;
+  }
+  .asof b { color: #2c3e50; font-size: 13px; }
+
+  /* ---------- KPI cards ---------- */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+    margin: 18px 0 22px;
+  }
+  .kpi {
+    position: relative;
+    border: 1px solid #e6ebf2;
+    border-radius: 10px;
+    padding: 14px 16px 13px;
+    background: #fbfcfe;
+    overflow: hidden;
+  }
+  .kpi::before {
+    content: "";
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 4px;
+    background: var(--accent, #2563eb);
+  }
+  .kpi-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+    color: #64748b;
+  }
+  .badge {
+    flex: none;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    letter-spacing: 0.3px;
+    border: 1px solid transparent;
+  }
+  .badge.hot   { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
+  .badge.cold  { color: #15803d; background: #f0fdf4; border-color: #bbf7d0; }
+  .badge.mid   { color: #1d4ed8; background: #eff6ff; border-color: #bfdbfe; }
+  .kpi-val {
+    margin-top: 8px;
+    font-size: 30px;
+    font-weight: 700;
+    color: #1e293b;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-val small {
+    font-size: 14px;
+    font-weight: 600;
+    color: #64748b;
+    margin-left: 3px;
+  }
+  .kpi-sub {
+    margin-top: 7px;
+    font-size: 12px;
+    color: #8a97a8;
+    line-height: 1.5;
+  }
+  .meter {
+    margin-top: 11px;
+    height: 5px;
+    background: #e8edf4;
+    border-radius: 999px;
+    position: relative;
+    overflow: hidden;
+  }
+  .meter > i {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    border-radius: 999px;
+    background: var(--accent, #2563eb);
+    width: 0;
+    transition: width 0.8s ease;
+  }
+  .meter-legend {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 4px;
+    font-size: 10.5px;
+    color: #a8b3c2;
+  }
+
+  /* ---------- charts ---------- */
+  .chart-card {
+    margin-bottom: 20px;
+    border: 1px solid #e8e8e8;
+    border-radius: 8px;
+    padding: 10px 8px 4px;
+    background: #fff;
+  }
+  .chart-box {
+    width: 100%;
+    height: 440px;
+  }
+  .chart-fallback {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #94a3b8;
+    font-size: 13px;
+    text-align: center;
+    padding: 20px;
+  }
+
+  /* ---------- footer notes ---------- */
+  .footer {
+    margin-top: 8px;
+    padding: 16px 20px;
+    background: #f0f4f8;
+    border-left: 4px solid #3a76bc;
+    border-radius: 6px;
+    font-size: 13px;
+    color: #555;
+    line-height: 1.9;
+  }
+  .footer b { color: #2c3e50; }
+  .footer .note-title {
+    font-weight: 700;
+    color: #2c3e50;
+    margin-bottom: 4px;
+  }
+
+  @media (max-width: 1100px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 640px) {
+    body { padding: 10px; }
+    .container { padding: 18px 14px; }
+    h1 { font-size: 21px; }
+    .kpi-grid { grid-template-columns: 1fr; }
+    .kpi-val { font-size: 26px; }
+    .chart-box { height: 400px; }
+    .asof { text-align: left; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header class="hero">
+    <div>
+      <div class="eyebrow">机构持仓微盘股分析</div>
+      <h1>市场短期情绪指标</h1>
+      <p class="subtitle">
+        四大指标观测市场短期冷热：<b>全市场情绪趋势</b>（站上20日均线个股比例）、<b>成交额集中度</b>（Top 5% 个股成交额占比）、
+        <b>微盘温度计</b>（最小市值100股市值中位数）、<b>微盘情绪趋势</b>（最小市值100股站上20日均线比例）
+      </p>
+    </div>
+    <div class="asof">
+      <div><span class="dot"></span>数据截至 <b id="asof-date">--</b></div>
+      <div>全市场指标区间：<span id="asof-range">--</span></div>
+      <div>最近更新：<span id="asof-updated">--</span></div>
+    </div>
+  </header>
+
+  <section class="kpi-grid" aria-label="指标概览">
+    <div class="kpi" id="kpi-ma20" style="--accent:#2563eb">
+      <div class="kpi-head"><span>全市场 · 站上20日均线</span><span class="badge mid">--</span></div>
+      <div class="kpi-val">--<small>%</small></div>
+      <div class="kpi-sub">--</div>
+      <div class="meter"><i></i></div>
+      <div class="meter-legend"><span>0% 超卖</span><span>过热 100%</span></div>
+    </div>
+
+    <div class="kpi" id="kpi-top5" style="--accent:#ea580c">
+      <div class="kpi-head"><span>成交额集中度 · Top 5%占比</span><span class="badge mid">--</span></div>
+      <div class="kpi-val">--<small>%</small></div>
+      <div class="kpi-sub">--</div>
+      <div class="meter"><i></i></div>
+      <div class="meter-legend"><span>分散</span><span>集中</span></div>
+    </div>
+
+    <div class="kpi" id="kpi-mc" style="--accent:#0d9488">
+      <div class="kpi-head"><span>微盘温度计 · 市值中位数</span><span class="badge mid">--</span></div>
+      <div class="kpi-val">--<small>亿</small></div>
+      <div class="kpi-sub">--</div>
+      <div class="meter"><i></i></div>
+      <div class="meter-legend"><span>冷</span><span>热</span></div>
+    </div>
+
+    <div class="kpi" id="kpi-micro" style="--accent:#7c3aed">
+      <div class="kpi-head"><span>微盘情绪 · 站上20日均线</span><span class="badge mid">--</span></div>
+      <div class="kpi-val">--<small>%</small></div>
+      <div class="kpi-sub">--</div>
+      <div class="meter"><i></i></div>
+      <div class="meter-legend"><span>0% 超卖</span><span>过热 100%</span></div>
+    </div>
+  </section>
+
+  <main>
+    <div class="chart-card"><div id="senti-chart1" class="chart-box"></div></div>
+    <div class="chart-card"><div id="senti-chart2" class="chart-box"></div></div>
+    <div class="chart-card"><div id="senti-chart3" class="chart-box"></div></div>
+    <div class="chart-card"><div id="senti-chart4" class="chart-box"></div></div>
+  </main>
+
+  <footer class="footer">
+    <div class="note-title">指标说明</div>
+    1. <b>全市场情绪趋势</b>：全市场站上 20 日均线的个股数量占比。≥ 80% 为过热警戒区（红色虚线），≤ 20% 为超卖警戒区（绿色虚线），20%~80% 为中性区间。<br>
+    2. <b>成交额集中度</b>：全市场成交额排名前 5% 的个股，其成交额合计占全市场成交额的比例。数值越高说明资金越向头部个股集中；虚线为区间均值，高于均值视为集中度偏高，低于均值视为集中度回落。<br>
+    3. <b>微盘温度计</b>：市值最小的 100 只股票（剔除 ST / 退市 / 科创板 / 北交所）总市值的中位数，取近 1000 个交易日。中位数越低，说明微盘股整体越冷；虚线为区间均值。<br>
+    4. <b>微盘情绪趋势</b>：上述最小市值 100 只股票中，收盘价站上 20 日均线的个股比例，取近 200 个交易日。同样以 80% / 20% 划分过热与超卖。<br>
+    5. <b>数据与更新</b>：本页数据由云端定时任务（GitHub Actions）每个交易日收盘后自动运行 <code>scripts/update_data.py</code> 抓取并重算，再自动部署上线（行情来自新浪财经、腾讯财经公开接口，全 A 快照含名称 / 收盘价 / 成交额 / 总市值，历史日线为前复权口径）。展示窗口：全市场两项指标近 250 个交易日、微盘温度计近 1000 个交易日、微盘情绪近 200 个交易日；卡片中的「历史分位」按全部回补交易日（自 2022-06 起）计算。历史市值由「最新总市值 ÷ 最新收盘价 × 当日前复权收盘价」近似（股本变动较小，可忽略）。本页仅作数据展示，不构成任何投资建议。
+  </footer>
+
+</div>
+
+<script src="data/sentiment.js"></script>
+<script>
+if (!window.SENT_DATA) { window.SENT_DATA = null; }
+</script>
+<script>
+(function () {
+  var D = SENT_DATA;
+  var COLORS = {
+    blue: '#2563eb', orange: '#ea580c', teal: '#0d9488', purple: '#7c3aed',
+    amber: '#f59e0b', slate: '#64748b', red: '#dc2626', green: '#16a34a'
+  };
+
+  function $(id) { return document.getElementById(id); }
+  function fmt(v, d) { return Number(v).toFixed(d == null ? 1 : d); }
+  function pctRank(arr, v) {
+    if (!arr || !arr.length) return 50;
+    var c = 0;
+    for (var i = 0; i < arr.length; i++) if (arr[i] <= v) c++;
+    return c / arr.length * 100;
+  }
+  function seriesStats(arr) {
+    var mn = Infinity, mx = -Infinity;
+    for (var i = 0; i < arr.length; i++) {
+      if (arr[i] == null) continue;
+      if (arr[i] < mn) mn = arr[i];
+      if (arr[i] > mx) mx = arr[i];
+    }
+    return { min: mn, max: mx };
+  }
+  function setBadge(el, text, cls) {
+    el.textContent = text;
+    el.className = 'badge ' + cls;
+  }
+  function renderFallback(msg) {
+    ['senti-chart1', 'senti-chart2', 'senti-chart3', 'senti-chart4'].forEach(function (id) {
+      var el = $(id);
+      if (el && !el.children.length) {
+        el.innerHTML = '<div class="chart-fallback">' + msg + '</div>';
+      }
+    });
+  }
+
+  /* ---------------- KPI cards ---------------- */
+  function histPct(key, arr, v) {
+    // 优先用全量回补历史算出的历史分位，缺失时退化为窗口内分位
+    if (D.stats && typeof D.stats[key] === 'number') return D.stats[key];
+    return pctRank(arr, v);
+  }
+  function renderKpis() {
+    var x = D.dates || [];
+    $('asof-date').textContent = D.updated_date || (x.length ? x[x.length - 1] : '--');
+    $('asof-range').textContent = x.length ? (x[0] + ' ~ ' + x[x.length - 1] + '（' + x.length + ' 个交易日）') : '--';
+    $('asof-updated').textContent = D.generated_at || '--';
+
+    // 1) 全市场站上20日均线
+    (function () {
+      var card = $('kpi-ma20'), last = D.last_ma20, stt = seriesStats(D.ma20);
+      var st = last >= 80 ? ['过热', 'hot'] : (last <= 20 ? ['超卖', 'cold'] : ['中性', 'mid']);
+      setBadge(card.querySelector('.badge'), st[0], st[1]);
+      card.querySelector('.kpi-val').innerHTML = fmt(last, 1) + '<small>%</small>';
+      var sub = card.querySelector('.kpi-sub');
+      sub.textContent = '近 ' + x.length + ' 日区间 ' + fmt(stt.min, 1) + '% ~ ' + fmt(stt.max, 1) + '% · 当前历史分位 ' +
+        fmt(histPct('ma20_pct', D.ma20, last), 0) + '%';
+      card.querySelector('.meter > i').style.width = Math.max(0, Math.min(100, last)) + '%';
+    })();
+
+    // 2) Top5% 成交额占比
+    (function () {
+      var card = $('kpi-top5'), last = D.last_top5, mean = D.mean5;
+      var rel = (last - mean) / mean * 100;
+      var st = rel >= 5 ? ['集中度高', 'hot'] : (rel <= -5 ? ['集中度回落', 'cold'] : ['中性', 'mid']);
+      setBadge(card.querySelector('.badge'), st[0], st[1]);
+      card.querySelector('.kpi-val').innerHTML = fmt(last, 1) + '<small>%</small>';
+      card.querySelector('.kpi-sub').textContent = '区间均值 ' + fmt(mean, 1) + '% · 当前较均值 ' +
+        (rel >= 0 ? '+' : '') + fmt(rel, 1) + '% · 历史分位 ' + fmt(histPct('top5_pct', D.top5, last), 0) + '%';
+      var lo = D.y2min, hi = D.y2max;
+      card.querySelector('.meter > i').style.width = Math.max(0, Math.min(100, (last - lo) / (hi - lo) * 100)) + '%';
+    })();
+
+    // 3) 微盘温度计：最小市值100市值中位数
+    if (D.mc_dates && D.mc_dates.length) {
+      var card = $('kpi-mc'), last = D.mc_last, mean = D.mc_mean;
+      var rel = (last - mean) / mean * 100;
+      var st = rel >= 10 ? ['偏热', 'hot'] : (rel <= -10 ? ['偏冷', 'cold'] : ['中性', 'mid']);
+      setBadge(card.querySelector('.badge'), st[0], st[1]);
+      var stt = seriesStats(D.mc_vals);
+      card.querySelector('.kpi-val').innerHTML = fmt(last, 2) + '<small>亿</small>';
+      card.querySelector('.kpi-sub').textContent = '近 ' + D.mc_dates.length + ' 日均值 ' + fmt(mean, 2) +
+        ' 亿 · 当前较均值 ' + (rel >= 0 ? '+' : '') + fmt(rel, 1) + '% · 历史分位 ' +
+        fmt(histPct('mc_pct', D.mc_vals, last), 0) + '%';
+      card.querySelector('.meter > i').style.width = Math.max(0, Math.min(100,
+        (last - stt.min) / (stt.max - stt.min) * 100)) + '%';
+    }
+
+    // 4) 最小市值100 站上20日均线比例
+    if (D.micro_dates && D.micro_dates.length) {
+      var card = $('kpi-micro'), last = D.micro_last;
+      var st = last >= 80 ? ['过热', 'hot'] : (last <= 20 ? ['超卖', 'cold'] : ['中性', 'mid']);
+      setBadge(card.querySelector('.badge'), st[0], st[1]);
+      var stt = seriesStats(D.micro_vals);
+      card.querySelector('.kpi-val').innerHTML = fmt(last, 1) + '<small>%</small>';
+      card.querySelector('.kpi-sub').textContent = '近 ' + D.micro_dates.length + ' 日区间 ' + fmt(stt.min, 1) +
+        '% ~ ' + fmt(stt.max, 1) + '% · 当前历史分位 ' + fmt(histPct('micro_pct', D.micro_vals, last), 0) + '%';
+      card.querySelector('.meter > i').style.width = Math.max(0, Math.min(100, last)) + '%';
+    }
+  }
+
+  /* ---------------- Charts (faithful to source) ---------------- */
+  var BASE_CFG = { responsive: true, displayModeBar: false };
+  var FONT = '"Microsoft YaHei","PingFang SC","Segoe UI",Arial,sans-serif';
+
+  function baseLayout(titleText, yTitle, extra) {
+    var ly = {
+      title: { text: titleText, font: { size: 15, color: '#2c3e50', family: FONT }, x: 0.012, xanchor: 'left' },
+      margin: { l: 60, r: 112, t: 52, b: 60 },
+      xaxis: { title: '日期', tickformat: '%m-%d', gridcolor: '#eef2f6', linecolor: '#d8dee7', zeroline: false },
+      yaxis: { title: yTitle, gridcolor: '#eef2f6', linecolor: '#d8dee7', zeroline: false },
+      legend: { orientation: 'h', y: -0.25, x: 0, font: { size: 11.5, color: '#475569' } },
+      font: { size: 12, family: FONT, color: '#475569' },
+      paper_bgcolor: '#fff',
+      plot_bgcolor: '#fff',
+      height: 440,
+      hovermode: 'x unified',
+      hoverlabel: { bgcolor: '#fff', bordercolor: '#cbd5e1', font: { size: 12, color: '#1e293b', family: FONT } }
+    };
+    if (extra) for (var k in extra) ly[k] = extra[k];
+    return ly;
+  }
+
+  function tagAnnotation(y, text) {
+    return {
+      xref: 'paper', x: 1.02, yref: 'y', y: y, xanchor: 'left', ax: 0, ay: 0, showarrow: false,
+      text: text, font: { color: '#b45309', size: 13, family: FONT },
+      bgcolor: '#fef3c7', bordercolor: '#f59e0b', borderwidth: 1, borderpad: 4
+    };
+  }
+
+  function renderSent() {
+    var x = D.dates, last = x.length - 1;
+
+    // ---- Chart 1: 全市场情绪趋势 ----
+    // 跳过序列开头可能存在的空值/占位 0，避免绘图出现失真的归零下坠
+    var start = 0;
+    while (start < x.length && !D.ma20[start]) start++;
+    var mx = x.slice(start), my = D.ma20.slice(start);
+
+    var tl = {
+      type: 'scatter', mode: 'lines', name: '站上 20 日均线股票比例', x: mx, y: my,
+      line: { color: COLORS.blue, width: 2 }, fill: 'tozeroy', fillcolor: 'rgba(37,99,235,0.13)'
+    };
+    var th = {
+      type: 'scatter', mode: 'lines', name: '过热警戒线 80%', x: [mx[0], mx[mx.length - 1]], y: [80, 80],
+      line: { color: COLORS.red, dash: 'dash', width: 1.3 }, hoverinfo: 'skip'
+    };
+    var to = {
+      type: 'scatter', mode: 'lines', name: '超卖警戒线 20%', x: [mx[0], mx[mx.length - 1]], y: [20, 20],
+      line: { color: COLORS.green, dash: 'dash', width: 1.3 }, hoverinfo: 'skip'
+    };
+    var tn = {
+      type: 'scatter', mode: 'markers', name: '当前', x: [x[last]], y: [D.last_ma20],
+      marker: { color: COLORS.amber, size: 10, line: { color: '#fff', width: 1.5 } }, hoverinfo: 'skip'
+    };
+    var ly1 = baseLayout('全市场情绪趋势 · 站上 20 日均线股票比例', '占比（%）', {
+      yaxis: { title: '占比（%）', range: [0, 100], gridcolor: '#eef2f6', linecolor: '#d8dee7', zeroline: false },
+      shapes: [{ type: 'rect', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: 20, y1: 80, fillcolor: 'rgba(220,38,38,0.035)', line: { width: 0 }, layer: 'below' }],
+      annotations: [tagAnnotation(D.last_ma20, '当前 ' + fmt(D.last_ma20, 1) + '%')]
+    });
+    Plotly.newPlot('senti-chart1', [tl, th, to, tn], ly1, BASE_CFG);
+
+    // ---- Chart 2: 成交额集中度 ----
+    var t5 = {
+      type: 'scatter', mode: 'lines', name: 'Top 5% 个股成交额占比', x: x, y: D.top5,
+      line: { color: COLORS.orange, width: 2 }, fill: 'tozeroy', fillcolor: 'rgba(234,88,12,0.13)', connectgaps: true
+    };
+    var tm = {
+      type: 'scatter', mode: 'lines', name: '区间均值 ' + fmt(D.mean5, 1) + '%', x: [x[0], x[last]], y: [D.mean5, D.mean5],
+      line: { color: COLORS.slate, dash: 'dashdot', width: 1.2 }, hoverinfo: 'skip'
+    };
+    var tn2 = {
+      type: 'scatter', mode: 'markers', name: '当前', x: [x[last]], y: [D.last_top5],
+      marker: { color: COLORS.amber, size: 10, line: { color: '#fff', width: 1.5 } }, hoverinfo: 'skip'
+    };
+    var ly2 = baseLayout('成交额集中度 · Top 5% 个股成交额占全市场比例', '占比（%）', {
+      margin: { l: 60, r: 112, t: 52, b: 60 },
+      yaxis: { title: '占比（%）', range: [D.y2min, D.y2max], gridcolor: '#eef2f6', linecolor: '#d8dee7', zeroline: false },
+      annotations: [tagAnnotation(D.last_top5, '当前 ' + fmt(D.last_top5, 1) + '%')]
+    });
+    Plotly.newPlot('senti-chart2', [t5, tm, tn2], ly2, BASE_CFG);
+
+    // ---- Chart 3: 微盘温度计 ----
+    if (D.mc_dates && D.mc_dates.length) {
+      var x3 = D.mc_dates, last3 = x3.length - 1;
+      var t6 = {
+        type: 'scatter', mode: 'lines', name: '最小市值100 市值中位数', x: x3, y: D.mc_vals,
+        line: { color: COLORS.teal, width: 2 }, connectgaps: true
+      };
+      var t7 = {
+        type: 'scatter', mode: 'lines', name: '区间均值 ' + D.mc_mean + '亿', x: [x3[0], x3[last3]], y: [D.mc_mean, D.mc_mean],
+        line: { color: COLORS.slate, dash: 'dashdot', width: 1.2 }, hoverinfo: 'skip'
+      };
+      var t8 = {
+        type: 'scatter', mode: 'markers', name: '当前', x: [x3[last3]], y: [D.mc_last],
+        marker: { color: COLORS.amber, size: 10, line: { color: '#fff', width: 1.5 } }, hoverinfo: 'skip'
+      };
+      var ly3 = baseLayout('微盘温度计 · 最小市值100 总市值中位数（剔除ST/退市/科创板/北交所，近1000个交易日）', '市值中位数（亿元）', {
+        yaxis: { title: '市值中位数（亿元）', range: [D.mc_ymin, D.mc_ymax], gridcolor: '#eef2f6', linecolor: '#d8dee7', zeroline: false },
+        xaxis: { title: '日期', gridcolor: '#eef2f6', linecolor: '#d8dee7', zeroline: false },
+        annotations: [tagAnnotation(D.mc_last, '当前 ' + fmt(D.mc_last, 2) + ' 亿')]
+      });
+      Plotly.newPlot('senti-chart3', [t6, t7, t8], ly3, BASE_CFG);
+    }
+
+    // ---- Chart 4: 微盘情绪趋势 ----
+    if (D.micro_dates && D.micro_dates.length) {
+      var x4 = D.micro_dates, last4 = x4.length - 1;
+      var t9 = {
+        type: 'scatter', mode: 'lines', name: '最小市值100 站上20日均线比例', x: x4, y: D.micro_vals,
+        line: { color: COLORS.blue, width: 2 }, fill: 'tozeroy', fillcolor: 'rgba(37,99,235,0.13)'
+      };
+      var t10 = {
+        type: 'scatter', mode: 'lines', name: '过热警戒线 80%', x: [x4[0], x4[last4]], y: [80, 80],
+        line: { color: COLORS.red, dash: 'dash', width: 1.3 }, hoverinfo: 'skip'
+      };
+      var t11 = {
+        type: 'scatter', mode: 'lines', name: '超卖警戒线 20%', x: [x4[0], x4[last4]], y: [20, 20],
+        line: { color: COLORS.green, dash: 'dash', width: 1.3 }, hoverinfo: 'skip'
+      };
+      var t12 = {
+        type: 'scatter', mode: 'markers', name: '当前', x: [x4[last4]], y: [D.micro_last],
+        marker: { color: COLORS.amber, size: 10, line: { color: '#fff', width: 1.5 } }, hoverinfo: 'skip'
+      };
+      var ly4 = baseLayout('微盘情绪趋势 · 最小市值100 站上 20 日均线比例（剔ST/退市/科创板/北交所，近200个交易日）', '占比（%）', {
+        yaxis: { title: '占比（%）', range: [0, 100], gridcolor: '#eef2f6', linecolor: '#d8dee7', zeroline: false },
+        shapes: [{ type: 'rect', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: 20, y1: 80, fillcolor: 'rgba(220,38,38,0.035)', line: { width: 0 }, layer: 'below' }],
+        annotations: [tagAnnotation(D.micro_last, '当前 ' + fmt(D.micro_last, 1) + '%')]
+      });
+      Plotly.newPlot('senti-chart4', [t9, t10, t11, t12], ly4, BASE_CFG);
+    }
+  }
+
+  function boot() {
+    if (!D || !D.dates || !D.dates.length) {
+      renderFallback('数据文件 data/sentiment.js 不存在或为空，请先运行 scripts/update_data.py 生成数据。');
+      return;
+    }
+    renderKpis();
+    if (typeof Plotly === 'undefined') {
+      renderFallback('图表库加载失败，请检查网络后刷新页面。');
+      return;
+    }
+    renderSent();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();
+</script>
+</body>
+</html>
