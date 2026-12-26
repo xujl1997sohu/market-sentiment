@@ -34,11 +34,11 @@ DB_PATH = os.path.join(DATA_DIR, "history.db")
 LOG_PATH = os.path.join(DATA_DIR, "update.log")
 UNIVERSE_PATH = os.path.join(DATA_DIR, "universe.json")
 
-# 展示窗口（交易日数）
-WIN_MARKET = 250     # 全市场情绪 / 成交额集中度
-WIN_MICRO = 200      # 微盘情绪
+# 展示窗口（交易日数）：四张图统一显示最近 1000 个交易日
+WIN_MARKET = 1000    # 全市场情绪 / 成交额集中度
+WIN_MICRO = 1000     # 微盘情绪
 WIN_MC = 1000        # 微盘温度计
-KEEP_TRADING_DAYS = 1100  # 历史库滚动保留的交易日数（> WIN_MC + 20 日预热余量）
+KEEP_TRADING_DAYS = 1100  # 历史库滚动保留的交易日数（> 最长展示窗口 1000 + 20 日均线预热余量）
 BACKFILL_START = "2022-06-01"
 
 # 统一使用北京时间（GitHub Actions 运行环境为 UTC，避免页面/日志时间差 8 小时）
