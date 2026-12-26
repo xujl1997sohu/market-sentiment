@@ -10,6 +10,7 @@
 - `scripts/update_data.py`：数据抓取与指标计算（仅 Python 标准库）
 - `data/sentiment.js` / `data/sentiment.json`：页面展示用的指标序列（每个交易日由云端任务覆盖提交）
 - `data/history.db.gz`（GitHub Release 资产 `data-store`）：全量历史日线数据库，存放在云端 Release；Actions 每次运行时下载、增量更新、再上传覆盖
+- **历史库滚动裁剪**：每次运行只保留最近 `KEEP_TRADING_DAYS = 1100` 个交易日的日线（大于页面最长 1000 日窗口 + 均线预热余量），更早的数据自动删除，库体积稳定在约 216 MiB（gz 约 75 MiB）不再增长；可用 `--keep-days 0` 关闭裁剪
 - `.github/workflows/update.yml`：每个交易日（北京时间周一至周五 16:10）自动运行：
   1. 从 Release 恢复 `history.db`（首次没有时自动全量回补）
   2. 抓取新浪全 A 快照更新当日数据并重算指标

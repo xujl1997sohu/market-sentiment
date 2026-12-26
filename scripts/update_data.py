@@ -12,6 +12,10 @@
   新浪行情列表(全A快照: 代码/名称/收盘/成交额/总市值)  -> stocks 表 & 当日 bars
   腾讯前复权日K(历史: 日期/收盘/成交额)               -> bars 表(首次回补)
   bars + stocks                                     -> data/sentiment.js / data/sentiment.json
+
+历史库滚动裁剪:
+  每次运行后仅保留最近 KEEP_TRADING_DAYS(1100) 个交易日的日线（--keep-days 可调，0 关闭），
+  早于裁剪点的 bars 会被删除，数据库文件体积稳定在上限不再增长。
 """
 import argparse
 import gzip
@@ -34,6 +38,7 @@ UNIVERSE_PATH = os.path.join(DATA_DIR, "universe.json")
 WIN_MARKET = 250     # 全市场情绪 / 成交额集中度
 WIN_MICRO = 200      # 微盘情绪
 WIN_MC = 1000        # 微盘温度计
+KEEP_TRADING_DAYS = 1100  # 历史库滚动保留的交易日数（> WIN_MC + 20 日预热余量）
 BACKFILL_START = "2022-06-01"
 
 
@@ -306,6 +311,30 @@ def latest_trade_date():
         return datetime.now().strftime("%Y-%m-%d")
 
 
+def prune_bars(con, keep=KEEP_TRADING_DAYS):
+    """滚动裁剪：只保留最近 keep 个交易日的日线，避免历史库无限增长。
+
+    保留量 >= WIN_MC(1000) + 100 个交易日预热余量，页面全部序列与分位口径不受影响。
+    删除后 SQLite 释放的页会被后续插入复用，文件体积稳定在上限不再增长。
+    """
+    if not keep or keep <= 0:
+        return 0
+    rows = con.execute("SELECT DISTINCT date FROM bars ORDER BY date DESC LIMIT ?", (keep,)).fetchall()
+    if len(rows) < keep:
+        log("滚动裁剪：当前仅 %d 个交易日（不足 %d），无需裁剪" % (len(rows), keep))
+        return 0
+    cutoff = rows[-1][0]
+    n, nd = con.execute("SELECT COUNT(*), COUNT(DISTINCT date) FROM bars WHERE date < ?", (cutoff,)).fetchone()
+    if not n:
+        log("滚动裁剪：保留最近 %d 个交易日（自 %s 起），无更早数据" % (keep, cutoff))
+        return 0
+    with con:
+        con.execute("DELETE FROM bars WHERE date < ?", (cutoff,))
+        meta_set(con, "pruned_before", cutoff)
+    log("滚动裁剪：保留最近 %d 个交易日（自 %s 起），删除 %d 个交易日 / %d 行" % (keep, cutoff, nd, n))
+    return n
+
+
 def cmd_daily(con, workers=12):
     snap = fetch_snapshot()
     save_universe(snap)
@@ -538,6 +567,8 @@ def main():
     ap.add_argument("--rebuild", action="store_true", help="只用本地库重算指标")
     ap.add_argument("--limit", type=int, default=None, help=argparse.SUPPRESS)
     ap.add_argument("--workers", type=int, default=12)
+    ap.add_argument("--keep-days", type=int, default=KEEP_TRADING_DAYS,
+                    help="历史库滚动保留的交易日数，0 表示不裁剪（默认 %d）" % KEEP_TRADING_DAYS)
     args = ap.parse_args()
 
     con = open_db()
@@ -546,6 +577,7 @@ def main():
             cmd_backfill(con, limit=args.limit, workers=args.workers)
         elif not args.rebuild:
             cmd_daily(con, workers=args.workers)
+        prune_bars(con, keep=args.keep_days)
         compute(con)
     finally:
         con.close()
