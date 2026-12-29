@@ -11,7 +11,8 @@
 数据流:
   新浪行情列表(全A快照: 代码/名称/收盘/成交额/总市值)  -> stocks 表 & 当日 bars
   腾讯前复权日K(历史: 日期/收盘/成交额)               -> bars 表(首次回补)
-  bars + stocks                                     -> data/sentiment.js / data/sentiment.json
+  腾讯指数日K(创业板指/中证红利/科创50)               -> index_bars 表（相对走势图）
+  bars + stocks + index_bars                        -> data/sentiment.js / data/sentiment.json
 
 历史库滚动裁剪:
   每次运行后仅保留最近 KEEP_TRADING_DAYS(1100) 个交易日的日线（--keep-days 可调，0 关闭），
@@ -40,6 +41,13 @@ WIN_MICRO = 1000     # 微盘情绪
 WIN_MC = 1000        # 微盘温度计
 KEEP_TRADING_DAYS = 1100  # 历史库滚动保留的交易日数（> 最长展示窗口 1000 + 20 日均线预热余量）
 BACKFILL_START = "2022-06-01"
+
+# 指数相对走势用到的指数（代码, 腾讯行情代码, 名称）
+INDEX_SYMBOLS = (
+    ("399006", "sz399006", "创业板指"),
+    ("000922", "sh000922", "中证红利"),
+    ("000688", "sh000688", "科创50"),
+)
 
 # 统一使用北京时间（GitHub Actions 运行环境为 UTC，避免页面/日志时间差 8 小时）
 BJ_TZ = timezone(timedelta(hours=8))
@@ -108,6 +116,12 @@ def open_db():
             updated TEXT
         );
         CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+        CREATE TABLE IF NOT EXISTS index_bars(
+            code TEXT NOT NULL,
+            date TEXT NOT NULL,
+            close REAL NOT NULL,
+            PRIMARY KEY (date, code)
+        ) WITHOUT ROWID;
     """)
     return con
 
@@ -255,6 +269,26 @@ def _prev_day(date_str):
     return (datetime.strptime(date_str, "%Y-%m-%d").date() - timedelta(days=1)).strftime("%Y-%m-%d")
 
 
+def update_indices(con):
+    """抓取指数日线（创业板指 / 中证红利 / 科创50）写入 index_bars；失败则沿用库内旧数据。"""
+    total = 0
+    for code, sym, name in INDEX_SYMBOLS:
+        try:
+            bars = fetch_stock_history(sym)
+        except Exception as e:
+            log("指数 %s(%s) 抓取失败，沿用库内数据: %r" % (name, sym, e))
+            continue
+        if not bars:
+            log("指数 %s(%s) 未获取到数据" % (name, sym))
+            continue
+        rows = [(code, d, c) for d, c, _ in bars]
+        with con:
+            con.executemany("INSERT OR REPLACE INTO index_bars(code,date,close) VALUES(?,?,?)", rows)
+        total += len(rows)
+        log("指数 %s(%s)：%d 根日线，最新 %s 收 %.2f" % (name, sym, len(rows), bars[-1][0], bars[-1][1]))
+    return total
+
+
 def cmd_backfill(con, limit=None, workers=12):
     snap = fetch_snapshot()
     save_universe(snap)
@@ -298,6 +332,7 @@ def cmd_backfill(con, limit=None, workers=12):
     meta_set(con, "backfilled_at", fmt_bj())
     con.commit()
     log("历史回补完成：K线 %d 根，失败 %d 只 %s" % (bars_total, len(failed), failed[:5]))
+    update_indices(con)
 
 
 def latest_trade_date():
@@ -341,6 +376,7 @@ def prune_bars(con, keep=KEEP_TRADING_DAYS):
         return 0
     with con:
         con.execute("DELETE FROM bars WHERE date < ?", (cutoff,))
+        con.execute("DELETE FROM index_bars WHERE date < ?", (cutoff,))
         meta_set(con, "pruned_before", cutoff)
     log("滚动裁剪：保留最近 %d 个交易日（自 %s 起），删除 %d 个交易日 / %d 行" % (keep, cutoff, nd, n))
     return n
@@ -352,6 +388,7 @@ def cmd_daily(con, workers=12):
     trade_date = latest_trade_date()
     n = update_stocks_and_today(con, snap, trade_date)
     log("每日更新：%s 快照 %d 只写入完成" % (trade_date, n))
+    update_indices(con)
     # 对最新交易日仍缺失的股票（停牌/新股）无需处理；历史缺口只在首次回补时抓取
     return trade_date
 
@@ -497,6 +534,26 @@ def compute(con):
         top5_w.pop(0)
         d_mkt = d_mkt[1:]
 
+    # ---- 指数相对走势：创业板指/中证红利、科创50/中证红利（与 d_mkt 同一交易日窗口）----
+    idx_close = {}
+    for code, d, c in con.execute("SELECT code, date, close FROM index_bars"):
+        idx_close.setdefault(code, {})[d] = c
+
+    def ratio_series(num_code, den_code):
+        ds, vs = [], []
+        for d in d_mkt:
+            a = idx_close.get(num_code, {}).get(d)
+            b = idx_close.get(den_code, {}).get(d)
+            if a and b:
+                ds.append(d)
+                vs.append(round(a / b, 4))
+        return ds, vs
+
+    cyb_dates, cyb_vals = ratio_series("399006", "000922")
+    kc_dates, kc_vals = ratio_series("000688", "000922")
+    if not cyb_dates or not kc_dates:
+        log("提示：指数日线不足，相对走势图序列为空（%d / %d 点）" % (len(cyb_dates), len(kc_dates)))
+
     d_mc, mc_w = dates[idx_mc:], tail(mc_series, WIN_MC)
     d_mic, micro_w = dates[idx_mic:], tail(micro_series, WIN_MICRO)
     while d_mic and micro_w and micro_w[0] is None:
@@ -528,6 +585,12 @@ def compute(con):
         "micro_dates": d_mic,
         "micro_vals": clean(micro_w),
         "micro_last": micro_series[-1],
+        "cyb_red_dates": cyb_dates,
+        "cyb_red_vals": cyb_vals,
+        "cyb_red_last": cyb_vals[-1] if cyb_vals else None,
+        "kc_red_dates": kc_dates,
+        "kc_red_vals": kc_vals,
+        "kc_red_last": kc_vals[-1] if kc_vals else None,
     }
     # 供前端展示的区间信息
     out["stats"] = {
