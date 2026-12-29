@@ -11,7 +11,7 @@
 数据流:
   新浪行情列表(全A快照: 代码/名称/收盘/成交额/总市值)  -> stocks 表 & 当日 bars
   腾讯前复权日K(历史: 日期/收盘/成交额)               -> bars 表(首次回补)
-  腾讯指数日K(创业板指/中证红利/科创50, 自 2012-01-01)  -> index_bars 表（相对走势图，独立于股票库裁剪）
+  腾讯指数日K(创业板指/中证红利/科创50)               -> index_bars 表（首次全量回抓 2012 起，之后每日只增量补最新 1 根；独立于股票库裁剪）
   bars + stocks + index_bars                        -> data/sentiment.js / data/sentiment.json
 
 历史库滚动裁剪:
@@ -51,7 +51,15 @@ INDEX_SYMBOLS = (
 # 指数日线统一回抓到该日期起（创业板指/中证红利相对走势图固定从 2012-01-01 开始；
 # 科创50 指数 2020 年才发布，库里自然只有 2020 年后的数据）
 INDEX_START = "2012-01-01"
-INDEX_MAX_PAGES = 12  # 指数回抓翻页上限（每页 640 根，约覆盖 20 年）
+INDEX_MAX_PAGES = 12  # 指数全量回抓翻页上限（每页 640 根，约覆盖 20 年）
+INDEX_INC_PAGES = 3   # 指数增量补抓翻页上限（约 1900 根，足够补齐长期缺口）
+# 判定「库内已有完整历史」的起点：库内最早日期 <= 该值 + 20 天即视为完整，之后只做增量补抓。
+# 创业板指 / 中证红利自 2012-01-01 起；科创50 指数 2020-01-02 才有数据。
+INDEX_FULL_FROM = {
+    "399006": "2012-01-01",
+    "000922": "2012-01-01",
+    "000688": "2020-01-01",
+}
 # 创业板指/中证红利相对走势图的参考警戒线（比值倍数）
 CYB_RED_THRESHOLDS = (0.7, 0.3)
 
@@ -271,27 +279,46 @@ def fetch_stock_history(sym, start=BACKFILL_START, max_pages=4):
 
 
 def _prev_day(date_str):
-    from datetime import timedelta
     return (datetime.strptime(date_str, "%Y-%m-%d").date() - timedelta(days=1)).strftime("%Y-%m-%d")
 
 
+def _add_days(date_str, days):
+    return (datetime.strptime(date_str, "%Y-%m-%d").date() + timedelta(days=days)).strftime("%Y-%m-%d")
+
+
 def update_indices(con):
-    """抓取指数日线（创业板指 / 中证红利 / 科创50，自 INDEX_START）写入 index_bars；失败则沿用库内旧数据。"""
+    """指数日线更新（写入 index_bars；失败则沿用库内旧数据）。
+
+    增量优先：库内已有完整历史（最早日期 <= INDEX_FULL_FROM + 20 天）时，
+    只从库内最后一个交易日开始抓取（1 次请求，重叠最后 1 天做覆盖修正），
+    每个交易日实际只新增当天 1 根 K 线；只有首次运行或历史缺失时才全量回抓。
+    """
     total = 0
     for code, sym, name in INDEX_SYMBOLS:
+        first_d, last_d, cnt = con.execute(
+            "SELECT MIN(date), MAX(date), COUNT(*) FROM index_bars WHERE code=?", (code,)).fetchone()
+        full_from = INDEX_FULL_FROM.get(code, INDEX_START)
+        has_full = bool(first_d) and first_d <= _add_days(full_from, 20)
+        if has_full:
+            mode, start, pages = "增量", last_d, INDEX_INC_PAGES
+        else:
+            mode, start, pages = "全量", full_from, INDEX_MAX_PAGES
         try:
-            bars = fetch_stock_history(sym, start=INDEX_START, max_pages=INDEX_MAX_PAGES)
+            bars = fetch_stock_history(sym, start=start, max_pages=pages)
         except Exception as e:
-            log("指数 %s(%s) 抓取失败，沿用库内数据: %r" % (name, sym, e))
+            log("指数 %s(%s)[%s] 抓取失败，沿用库内 %d 根: %r" % (name, sym, mode, cnt, e))
             continue
         if not bars:
-            log("指数 %s(%s) 未获取到数据" % (name, sym))
+            log("指数 %s(%s)[%s] 未获取到新数据，沿用库内 %d 根" % (name, sym, mode, cnt))
             continue
-        rows = [(code, d, c) for d, c, _ in bars]
+        rows = [(code, d, c) for d, c, _ in bars if d >= full_from]
         with con:
             con.executemany("INSERT OR REPLACE INTO index_bars(code,date,close) VALUES(?,?,?)", rows)
         total += len(rows)
-        log("指数 %s(%s)：%d 根日线，最新 %s 收 %.2f" % (name, sym, len(rows), bars[-1][0], bars[-1][1]))
+        after = con.execute("SELECT COUNT(*) FROM index_bars WHERE code=?", (code,)).fetchone()[0]
+        log("指数 %s(%s)[%s]：抓取 %d 根（%s ~ %s），库内合计 %d 根，最新 %s 收 %.2f" % (
+            name, sym, mode, len(rows), rows[0][1] if rows else "-", rows[-1][1] if rows else "-",
+            after, bars[-1][0], bars[-1][1]))
     return total
 
 
