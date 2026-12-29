@@ -11,7 +11,7 @@
 数据流:
   新浪行情列表(全A快照: 代码/名称/收盘/成交额/总市值)  -> stocks 表 & 当日 bars
   腾讯前复权日K(历史: 日期/收盘/成交额)               -> bars 表(首次回补)
-  腾讯指数日K(创业板指/中证红利/科创50)               -> index_bars 表（相对走势图）
+  腾讯指数日K(创业板指/中证红利/科创50, 自 2012-01-01)  -> index_bars 表（相对走势图，独立于股票库裁剪）
   bars + stocks + index_bars                        -> data/sentiment.js / data/sentiment.json
 
 历史库滚动裁剪:
@@ -48,6 +48,12 @@ INDEX_SYMBOLS = (
     ("000922", "sh000922", "中证红利"),
     ("000688", "sh000688", "科创50"),
 )
+# 指数日线统一回抓到该日期起（创业板指/中证红利相对走势图固定从 2012-01-01 开始；
+# 科创50 指数 2020 年才发布，库里自然只有 2020 年后的数据）
+INDEX_START = "2012-01-01"
+INDEX_MAX_PAGES = 12  # 指数回抓翻页上限（每页 640 根，约覆盖 20 年）
+# 创业板指/中证红利相对走势图的参考警戒线（比值倍数）
+CYB_RED_THRESHOLDS = (0.7, 0.3)
 
 # 统一使用北京时间（GitHub Actions 运行环境为 UTC，避免页面/日志时间差 8 小时）
 BJ_TZ = timezone(timedelta(hours=8))
@@ -238,19 +244,19 @@ def fetch_kline_page(sym, end_date, start=BACKFILL_START):
     return out
 
 
-def fetch_stock_history(sym):
-    """抓取单只股票 [BACKFILL_START, 最新] 的全部日K，自动翻页。"""
+def fetch_stock_history(sym, start=BACKFILL_START, max_pages=4):
+    """抓取标的 [start, 最新] 的全部日K，自动翻页（股票默认自 BACKFILL_START，指数自 INDEX_START）。"""
     end = now_bj().strftime("%Y-%m-%d")
     res = []
-    for _ in range(4):
+    for _ in range(max_pages):
         try:
-            page = fetch_kline_page(sym, end)
+            page = fetch_kline_page(sym, end, start=start)
         except Exception:
             page = []
         if not page:
             break
         res = page + res
-        if len(page) < 640 or page[0][0] <= BACKFILL_START:
+        if len(page) < 640 or page[0][0] <= start:
             break
         # 继续抓取上一页：结束日期取本页首个交易日的前一天
         end = _prev_day(page[0][0])
@@ -270,11 +276,11 @@ def _prev_day(date_str):
 
 
 def update_indices(con):
-    """抓取指数日线（创业板指 / 中证红利 / 科创50）写入 index_bars；失败则沿用库内旧数据。"""
+    """抓取指数日线（创业板指 / 中证红利 / 科创50，自 INDEX_START）写入 index_bars；失败则沿用库内旧数据。"""
     total = 0
     for code, sym, name in INDEX_SYMBOLS:
         try:
-            bars = fetch_stock_history(sym)
+            bars = fetch_stock_history(sym, start=INDEX_START, max_pages=INDEX_MAX_PAGES)
         except Exception as e:
             log("指数 %s(%s) 抓取失败，沿用库内数据: %r" % (name, sym, e))
             continue
@@ -376,7 +382,8 @@ def prune_bars(con, keep=KEEP_TRADING_DAYS):
         return 0
     with con:
         con.execute("DELETE FROM bars WHERE date < ?", (cutoff,))
-        con.execute("DELETE FROM index_bars WHERE date < ?", (cutoff,))
+        # 指数日线只保留 INDEX_START 之后的部分，不受股票日线的滚动裁剪影响
+        con.execute("DELETE FROM index_bars WHERE date < ?", (INDEX_START,))
         meta_set(con, "pruned_before", cutoff)
     log("滚动裁剪：保留最近 %d 个交易日（自 %s 起），删除 %d 个交易日 / %d 行" % (keep, cutoff, nd, n))
     return n
@@ -534,14 +541,16 @@ def compute(con):
         top5_w.pop(0)
         d_mkt = d_mkt[1:]
 
-    # ---- 指数相对走势：创业板指/中证红利、科创50/中证红利（与 d_mkt 同一交易日窗口）----
+    # ---- 指数相对走势 ----
+    # 创业板指/中证红利：固定自 INDEX_START(2012-01-01) 起至最新交易日（指数日线单独保留，不受股票库裁剪影响）
+    # 科创50/中证红利：与 d_mkt 同一交易日窗口（近 1000 个交易日）
     idx_close = {}
     for code, d, c in con.execute("SELECT code, date, close FROM index_bars"):
         idx_close.setdefault(code, {})[d] = c
 
-    def ratio_series(num_code, den_code):
+    def ratio_series(num_code, den_code, day_list):
         ds, vs = [], []
-        for d in d_mkt:
+        for d in day_list:
             a = idx_close.get(num_code, {}).get(d)
             b = idx_close.get(den_code, {}).get(d)
             if a and b:
@@ -549,10 +558,15 @@ def compute(con):
                 vs.append(round(a / b, 4))
         return ds, vs
 
-    cyb_dates, cyb_vals = ratio_series("399006", "000922")
-    kc_dates, kc_vals = ratio_series("000688", "000922")
+    idx_days = sorted(d for d in set(idx_close.get("399006", {})) & set(idx_close.get("000922", {}))
+                      if d >= INDEX_START)
+    cyb_dates, cyb_vals = ratio_series("399006", "000922", idx_days)
+    kc_dates, kc_vals = ratio_series("000688", "000922", d_mkt)
     if not cyb_dates or not kc_dates:
         log("提示：指数日线不足，相对走势图序列为空（%d / %d 点）" % (len(cyb_dates), len(kc_dates)))
+    else:
+        log("相对走势：创业板指/中证红利 %d 点（%s 起），科创50/中证红利 %d 点（%s 起）" % (
+            len(cyb_dates), cyb_dates[0], len(kc_dates), kc_dates[0]))
 
     d_mc, mc_w = dates[idx_mc:], tail(mc_series, WIN_MC)
     d_mic, micro_w = dates[idx_mic:], tail(micro_series, WIN_MICRO)
@@ -588,6 +602,7 @@ def compute(con):
         "cyb_red_dates": cyb_dates,
         "cyb_red_vals": cyb_vals,
         "cyb_red_last": cyb_vals[-1] if cyb_vals else None,
+        "cyb_red_lines": list(CYB_RED_THRESHOLDS),
         "kc_red_dates": kc_dates,
         "kc_red_vals": kc_vals,
         "kc_red_last": kc_vals[-1] if kc_vals else None,

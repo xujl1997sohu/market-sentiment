@@ -294,9 +294,9 @@ if (typeof Plotly === 'undefined') {
     2. <b>成交额集中度</b>：全市场成交额排名前 5% 的个股，其成交额合计占全市场成交额的比例，取近 1000 个交易日。数值越高说明资金越向头部个股集中；虚线为区间均值，高于均值视为集中度偏高，低于均值视为集中度回落。<br>
     3. <b>微盘温度计</b>：市值最小的 100 只股票（剔除 ST / 退市 / 科创板 / 北交所）总市值的中位数，取近 1000 个交易日。中位数越低，说明微盘股整体越冷；虚线为区间均值。<br>
     4. <b>微盘情绪趋势</b>：上述最小市值 100 只股票中，收盘价站上 20 日均线的个股比例，取近 1000 个交易日。同样以 80% / 20% 划分过热与超卖。<br>
-    5. <b>创业板指 / 中证红利</b>：创业板指（399006）收盘价 ÷ 中证红利指数（000922）收盘价的比值，取近 1000 个交易日。比值上行表示创业板指相对中证红利走强，下行表示红利风格相对占优。<br>
+    5. <b>创业板指 / 中证红利</b>：创业板指（399006）收盘价 ÷ 中证红利指数（000922）收盘价的比值，固定自 2012-01-01 起至最新交易日。比值上行表示创业板指相对中证红利走强，下行表示红利风格相对占优。图中 0.70（红色虚线）与 0.30（绿色虚线）为两条参考警戒线：高于 0.70 说明成长风格相对红利处于历史强势区，低于 0.30 说明红利风格显著占优。<br>
     6. <b>科创50 / 中证红利</b>：科创50指数（000688）收盘价 ÷ 中证红利指数（000922）收盘价的比值，取近 1000 个交易日。比值上行表示科创50相对中证红利走强，下行表示红利风格相对占优。<br>
-    7. <b>数据与更新</b>：本页数据由云端定时任务（GitHub Actions）每个交易日收盘后自动运行 <code>scripts/update_data.py</code> 抓取并重算，再自动部署上线（行情来自新浪财经、腾讯财经公开接口，全 A 快照含名称 / 收盘价 / 成交额 / 总市值，历史日线为前复权口径；指数日线为创业板指 / 中证红利 / 科创50 收盘价，同样来自腾讯财经）。展示窗口：六张图统一显示最近 1000 个交易日；卡片中的「历史分位」按库内保留的全部交易日（约 1100 日，自 2022-06 起）计算。历史市值由「最新总市值 ÷ 最新收盘价 × 当日前复权收盘价」近似（股本变动较小，可忽略）。本页仅作数据展示，不构成任何投资建议。
+    7. <b>数据与更新</b>：本页数据由云端定时任务（GitHub Actions）每个交易日收盘后自动运行 <code>scripts/update_data.py</code> 抓取并重算，再自动部署上线（行情来自新浪财经、腾讯财经公开接口，全 A 快照含名称 / 收盘价 / 成交额 / 总市值，历史日线为前复权口径；指数日线为创业板指 / 中证红利 / 科创50 收盘价，同样来自腾讯财经）。展示窗口：创业板指 / 中证红利相对走势自 2012-01-01 起，其余五张图统一显示最近 1000 个交易日；卡片中的「历史分位」按库内保留的全部交易日（约 1100 日，自 2022-06 起）计算。历史市值由「最新总市值 ÷ 最新收盘价 × 当日前复权收盘价」近似（股本变动较小，可忽略）。本页仅作数据展示，不构成任何投资建议。
   </footer>
 
 </div>
@@ -551,9 +551,28 @@ if (!window.SENT_DATA) { window.SENT_DATA = null; }
         type: 'scatter', mode: 'markers', name: '当前', x: [x5[last5]], y: [D.cyb_red_last],
         marker: { color: COLORS.amber, size: 10, line: { color: '#fff', width: 1.5 } }, hoverinfo: 'skip'
       };
-      var ly5 = baseLayout('创业板指 / 中证红利 相对走势（近1000个交易日）', '比值（倍）', {
+      // 参考警戒线（默认 0.7 与 0.3，可由数据文件 cyb_red_lines 覆盖）
+      var lines5 = (D.cyb_red_lines && D.cyb_red_lines.length) ? D.cyb_red_lines : [0.7, 0.3];
+      var shapes5 = [], notes5 = [tagAnnotation(D.cyb_red_last, '当前 ' + fmt(D.cyb_red_last, 3))];
+      lines5.forEach(function (v) {
+        var isHigh = v >= 0.5;
+        shapes5.push({
+          type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: v, y1: v,
+          line: { color: isHigh ? COLORS.red : COLORS.green, width: 1.3, dash: 'dash' }, layer: 'below'
+        });
+        // 高位线标签放左上角（早年末数据远低于 0.7），低位线标签放右下角（近两年数据远高于 0.3），避免压住曲线
+        notes5.push({
+          xref: 'paper', x: isHigh ? 0.008 : 0.992, yref: 'y', y: v,
+          xanchor: isHigh ? 'left' : 'right', yanchor: isHigh ? 'bottom' : 'top', showarrow: false,
+          text: fmt(v, 2) + (isHigh ? ' 高位警戒线' : ' 低位警戒线'),
+          font: { size: 11, color: isHigh ? COLORS.red : COLORS.green, family: FONT }
+        });
+      });
+      var ly5 = baseLayout('创业板指 / 中证红利 相对走势（2012-01-01 起，共' + x5.length + '个交易日）', '比值（倍）', {
+        xaxis: { title: '日期', tickformat: '%Y', hoverformat: '%Y-%m-%d', gridcolor: '#eef2f6', linecolor: '#d8dee7', zeroline: false },
         yaxis: { title: '比值（倍）', gridcolor: '#eef2f6', linecolor: '#d8dee7', zeroline: false },
-        annotations: [tagAnnotation(D.cyb_red_last, '当前 ' + fmt(D.cyb_red_last, 3))]
+        shapes: shapes5,
+        annotations: notes5
       });
       Plotly.newPlot('senti-chart5', [t13, t14], ly5, BASE_CFG);
     }
